@@ -33,7 +33,7 @@ button.ghost{background:none;color:var(--sub);padding:2px 8px;font-size:13px;bor
 <body>
 <main>
   <h1>掲示板</h1>
-  <p class="lead">ご自由にどうぞ。投稿はこのブラウザ内にだけ保存されます（他の人には見えません）。</p>
+  <p class="lead">ご自由にどうぞ。投稿は全員に共有されます。</p>
   <form id="f">
     <input id="title" placeholder="タイトル" maxlength="80" required>
     <textarea id="body" placeholder="本文" maxlength="2000" required></textarea>
@@ -47,39 +47,49 @@ button.ghost{background:none;color:var(--sub);padding:2px 8px;font-size:13px;bor
 </main>
 <script>
 (()=>{
+  const URL_='https://yyfzigaetepxqmwmhipl.supabase.co/rest/v1/posts';
+  const KEY='sb_publishable_sZ8rN4ykeMl2LubCyeuKqg_lPTUOZry';
+  const H={apikey:KEY,Authorization:'Bearer '+KEY,'Content-Type':'application/json'};
   const $=id=>document.getElementById(id), list=$('list'), status=$('status');
-  const KEY='bbs-posts';
-  let posts=[];
-  const load=()=>{try{posts=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){posts=[]}};
-  const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(posts));return true}catch(e){status.textContent='保存できませんでした。';return false}};
   try{$('name').value=localStorage.getItem('bbs-name')||''}catch(e){}
   const fmt=t=>new Date(t).toLocaleString('ja-JP',{year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
-  function render(){
+  function render(posts){
     list.textContent='';
-    [...posts].sort((a,b)=>b.ts-a.ts).forEach(p=>{
+    posts.forEach(p=>{
       const el=document.createElement('article');el.className='post';
       const h=document.createElement('h2');h.textContent=p.title;
       const m=document.createElement('div');m.className='meta';
-      const a=document.createElement('span');a.textContent=(p.name||'名無しさん')+' ・ '+fmt(p.ts);
-      const d=document.createElement('span');
-      const b=document.createElement('button');b.className='ghost';b.textContent='削除';
-      b.onclick=()=>{posts=posts.filter(x=>x.id!==p.id);save();render()};
-      d.appendChild(b);m.append(a,d);
+      const a=document.createElement('span');a.textContent=(p.name||'名無しさん')+' ・ '+fmt(p.created_at);
+      m.appendChild(a);
       const body=document.createElement('p');body.className='body';body.textContent=p.body;
       el.append(h,m,body);list.appendChild(el);
     });
     status.textContent=posts.length?'':'まだ投稿がありません。最初の投稿をどうぞ。';
   }
+  async function load(){
+    try{
+      const r=await fetch(URL_+'?select=*&order=created_at.desc&limit=200',{headers:H});
+      if(!r.ok)throw new Error(r.status);
+      render(await r.json());
+    }catch(e){status.textContent='読み込めませんでした。時間をおいて開き直してください。'}
+  }
   $('send').disabled=false;
-  $('f').addEventListener('submit',e=>{
+  $('f').addEventListener('submit',async e=>{
     e.preventDefault();
     const title=$('title').value.trim(),body=$('body').value.trim(),name=$('name').value.trim();
     if(!title||!body)return;
+    $('send').disabled=true;
     try{localStorage.setItem('bbs-name',name)}catch(_){}
-    posts.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),title,body,name,ts:Date.now()});
-    if(save()){$('title').value='';$('body').value='';render()}
+    try{
+      const r=await fetch(URL_,{method:'POST',headers:{...H,Prefer:'return=minimal'},body:JSON.stringify({title,body,name:name||null})});
+      if(!r.ok)throw new Error(r.status);
+      $('title').value='';$('body').value='';
+      await load();
+    }catch(err){status.textContent='投稿できませんでした。'}
+    $('send').disabled=false;
   });
-  load();render();
+  load();
+  setInterval(()=>{if(!document.hidden&&!$('title').value&&!$('body').value)load()},10000);
 })();
 </script>
 </body>
