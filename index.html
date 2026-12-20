@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>掲示板</title>
+<meta name="claude:search" content="誰でも書き込める共有の掲示板。名前・タイトル・本文を入力して投稿すると、新しい順に一覧表示される。自分の投稿は削除できる。シンプルで読みやすいカード型のデザイン。BBS、スレッド、メッセージボードとも呼ばれる。">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1f2328;--sub:#6b7280;--line:#e3e1da;--accent:#2f6fed}
+@media (prefers-color-scheme:dark){:root{--bg:#16171a;--card:#202226;--ink:#e8e9ea;--sub:#9aa0a8;--line:#33363b;--accent:#6d9bff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+main{max-width:720px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:26px;margin:8px 0 4px}
+.lead{color:var(--sub);margin:0 0 20px;font-size:14px}
+form,.post{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+form{display:grid;gap:10px;margin-bottom:24px}
+input,textarea{width:100%;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:9px 11px}
+input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
+textarea{min-height:110px;resize:vertical}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.row input{max-width:220px}
+button{font:inherit;cursor:pointer;border:0;border-radius:8px;padding:9px 20px;background:var(--accent);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+button.ghost{background:none;color:var(--sub);padding:2px 8px;font-size:13px;border:1px solid var(--line)}
+#list{display:grid;gap:12px}
+.post h2{font-size:18px;margin:0 0 4px}
+.meta{display:flex;justify-content:space-between;align-items:center;color:var(--sub);font-size:13px;margin-bottom:8px}
+.body{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+#status{color:var(--sub);text-align:center;padding:20px}
+</style>
+</head>
+<body>
+<main>
+  <h1>掲示板</h1>
+  <p class="lead">ご自由にどうぞ。投稿は全員に共有されます。</p>
+  <form id="f">
+    <input id="title" placeholder="タイトル" maxlength="80" required>
+    <textarea id="body" placeholder="本文" maxlength="2000" required></textarea>
+    <div class="row">
+      <input id="name" placeholder="名前（省略可）" maxlength="30">
+      <button id="send" type="submit" disabled>投稿する</button>
+    </div>
+  </form>
+  <div id="list"></div>
+  <div id="status">読み込み中…</div>
+</main>
+<script>
+(async()=>{
+  const $=id=>document.getElementById(id), list=$('list'), status=$('status');
+  try{$('name').value=localStorage.getItem('bbs-name')||''}catch(e){}
+  const timer=setTimeout(()=>{status.textContent='読み込めませんでした。サインインして開き直してください。'},10000);
+  const db=await claude.use('db');
+  if(!db){clearTimeout(timer);status.textContent='サインインすると利用できます。';return}
+  let uid=null;
+  try{const u=await claude.use('user');uid=u?await u.id():null}catch(e){}
+  if(!uid){try{uid=localStorage.getItem('bbs-uid');if(!uid){uid=crypto.randomUUID();localStorage.setItem('bbs-uid',uid)}}catch(e){uid=null}}
+  const col=db.collection('posts');
+  $('send').disabled=false;
+  const nodes=new Map();
+  const fmt=t=>new Date(t).toLocaleString('ja-JP',{year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+  function make(id,d){
+    const el=document.createElement('article');el.className='post';
+    el.innerHTML='<h2></h2><div class="meta"><span></span><span></span></div><p class="body"></p>';
+    fill(el,id,d);return el;
+  }
+  function fill(el,id,d){
+    el.querySelector('h2').textContent=d.title||'';
+    const m=el.querySelectorAll('.meta span');
+    m[0].textContent=(d.name||'名無しさん')+' ・ '+fmt(d.ts);
+    m[1].textContent='';
+    if(uid&&d.uid===uid){
+      const b=document.createElement('button');b.className='ghost';b.textContent='削除';
+      b.onclick=async()=>{b.disabled=true;try{await col.doc(id).delete()}catch(e){b.disabled=false;status.textContent='削除できませんでした。'}};
+      m[1].appendChild(b);
+    }
+    el.querySelector('.body').textContent=d.body||'';
+  }
+  col.orderBy('ts','desc').limit(200).onSnapshot(snap=>{
+    clearTimeout(timer);
+    const seen=new Set();let prev=null;
+    snap.docs.forEach(s=>{
+      const d=s.data();seen.add(s.id);
+      let el=nodes.get(s.id);
+      if(!el){el=make(s.id,d);nodes.set(s.id,el)}else fill(el,s.id,d);
+      if(el.parentNode!==list||(prev?el.previousSibling!==prev:list.firstChild!==el))list.insertBefore(el,prev?prev.nextSibling:list.firstChild);
+      prev=el;
+    });
+    for(const [id,el] of nodes)if(!seen.has(id)){el.remove();nodes.delete(id)}
+    status.textContent=seen.size?'':'まだ投稿がありません。最初の投稿をどうぞ。';
+  },()=>{clearTimeout(timer);status.textContent='読み込みに失敗しました。'});
+  $('f').addEventListener('submit',async e=>{
+    e.preventDefault();
+    const title=$('title').value.trim(),body=$('body').value.trim(),name=$('name').value.trim();
+    if(!title||!body)return;
+    $('send').disabled=true;
+    try{
+      try{localStorage.setItem('bbs-name',name)}catch(_){}
+      const id=Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+      await col.doc(id).set({title,body,name,uid,ts:Date.now()});
+      $('title').value='';$('body').value='';
+    }catch(err){status.textContent='投稿できませんでした（書き込み権限が必要です）。'}
+    $('send').disabled=false;
+  });
+})();
+</script>
+</body>
+</html>
