@@ -33,7 +33,7 @@ button.ghost{background:none;color:var(--sub);padding:2px 8px;font-size:13px;bor
 <body>
 <main>
   <h1>掲示板</h1>
-  <p class="lead">ご自由にどうぞ。投稿は全員に共有されます。</p>
+  <p class="lead">ご自由にどうぞ。投稿はこのブラウザ内にだけ保存されます（他の人には見えません）。</p>
   <form id="f">
     <input id="title" placeholder="タイトル" maxlength="80" required>
     <textarea id="body" placeholder="本文" maxlength="2000" required></textarea>
@@ -43,65 +43,43 @@ button.ghost{background:none;color:var(--sub);padding:2px 8px;font-size:13px;bor
     </div>
   </form>
   <div id="list"></div>
-  <div id="status">読み込み中…</div>
+  <div id="status"></div>
 </main>
 <script>
-(async()=>{
+(()=>{
   const $=id=>document.getElementById(id), list=$('list'), status=$('status');
+  const KEY='bbs-posts';
+  let posts=[];
+  const load=()=>{try{posts=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){posts=[]}};
+  const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(posts));return true}catch(e){status.textContent='保存できませんでした。';return false}};
   try{$('name').value=localStorage.getItem('bbs-name')||''}catch(e){}
-  const timer=setTimeout(()=>{status.textContent='読み込めませんでした。サインインして開き直してください。'},10000);
-  const db=await claude.use('db');
-  if(!db){clearTimeout(timer);status.textContent='サインインすると利用できます。';return}
-  let uid=null;
-  try{const u=await claude.use('user');uid=u?await u.id():null}catch(e){}
-  if(!uid){try{uid=localStorage.getItem('bbs-uid');if(!uid){uid=crypto.randomUUID();localStorage.setItem('bbs-uid',uid)}}catch(e){uid=null}}
-  const col=db.collection('posts');
-  $('send').disabled=false;
-  const nodes=new Map();
   const fmt=t=>new Date(t).toLocaleString('ja-JP',{year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
-  function make(id,d){
-    const el=document.createElement('article');el.className='post';
-    el.innerHTML='<h2></h2><div class="meta"><span></span><span></span></div><p class="body"></p>';
-    fill(el,id,d);return el;
-  }
-  function fill(el,id,d){
-    el.querySelector('h2').textContent=d.title||'';
-    const m=el.querySelectorAll('.meta span');
-    m[0].textContent=(d.name||'名無しさん')+' ・ '+fmt(d.ts);
-    m[1].textContent='';
-    if(uid&&d.uid===uid){
+  function render(){
+    list.textContent='';
+    [...posts].sort((a,b)=>b.ts-a.ts).forEach(p=>{
+      const el=document.createElement('article');el.className='post';
+      const h=document.createElement('h2');h.textContent=p.title;
+      const m=document.createElement('div');m.className='meta';
+      const a=document.createElement('span');a.textContent=(p.name||'名無しさん')+' ・ '+fmt(p.ts);
+      const d=document.createElement('span');
       const b=document.createElement('button');b.className='ghost';b.textContent='削除';
-      b.onclick=async()=>{b.disabled=true;try{await col.doc(id).delete()}catch(e){b.disabled=false;status.textContent='削除できませんでした。'}};
-      m[1].appendChild(b);
-    }
-    el.querySelector('.body').textContent=d.body||'';
-  }
-  col.orderBy('ts','desc').limit(200).onSnapshot(snap=>{
-    clearTimeout(timer);
-    const seen=new Set();let prev=null;
-    snap.docs.forEach(s=>{
-      const d=s.data();seen.add(s.id);
-      let el=nodes.get(s.id);
-      if(!el){el=make(s.id,d);nodes.set(s.id,el)}else fill(el,s.id,d);
-      if(el.parentNode!==list||(prev?el.previousSibling!==prev:list.firstChild!==el))list.insertBefore(el,prev?prev.nextSibling:list.firstChild);
-      prev=el;
+      b.onclick=()=>{posts=posts.filter(x=>x.id!==p.id);save();render()};
+      d.appendChild(b);m.append(a,d);
+      const body=document.createElement('p');body.className='body';body.textContent=p.body;
+      el.append(h,m,body);list.appendChild(el);
     });
-    for(const [id,el] of nodes)if(!seen.has(id)){el.remove();nodes.delete(id)}
-    status.textContent=seen.size?'':'まだ投稿がありません。最初の投稿をどうぞ。';
-  },()=>{clearTimeout(timer);status.textContent='読み込みに失敗しました。'});
-  $('f').addEventListener('submit',async e=>{
+    status.textContent=posts.length?'':'まだ投稿がありません。最初の投稿をどうぞ。';
+  }
+  $('send').disabled=false;
+  $('f').addEventListener('submit',e=>{
     e.preventDefault();
     const title=$('title').value.trim(),body=$('body').value.trim(),name=$('name').value.trim();
     if(!title||!body)return;
-    $('send').disabled=true;
-    try{
-      try{localStorage.setItem('bbs-name',name)}catch(_){}
-      const id=Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-      await col.doc(id).set({title,body,name,uid,ts:Date.now()});
-      $('title').value='';$('body').value='';
-    }catch(err){status.textContent='投稿できませんでした（書き込み権限が必要です）。'}
-    $('send').disabled=false;
+    try{localStorage.setItem('bbs-name',name)}catch(_){}
+    posts.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),title,body,name,ts:Date.now()});
+    if(save()){$('title').value='';$('body').value='';render()}
   });
+  load();render();
 })();
 </script>
 </body>
